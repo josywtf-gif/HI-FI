@@ -74,11 +74,11 @@ fun HifiTheme(theme: ThemeChoice, glass: Boolean, content: @Composable () -> Uni
     val p = remember(theme, glass) {
         val original = paletteFor(theme)
         if (!glass) original else original.copy(
-            panel = original.panel.copy(alpha = if (original.light) .93f else .88f),
-            tile = original.tile.copy(alpha = if (original.light) .79f else .70f),
-            selected = original.selected.copy(alpha = .87f),
-            artwork = original.artwork.copy(alpha = .78f),
-            tabTrack = original.tabTrack.copy(alpha = .70f)
+            panel = original.panel.copy(alpha = if (original.light) .67f else .54f),
+            tile = original.tile.copy(alpha = if (original.light) .52f else .38f),
+            selected = original.selected.copy(alpha = if (original.light) .76f else .65f),
+            artwork = original.artwork.copy(alpha = .49f),
+            tabTrack = original.tabTrack.copy(alpha = .38f)
         )
     }
     val scheme = if (p.light) lightColorScheme(primary = p.accent, onPrimary = p.onAccent,
@@ -108,10 +108,37 @@ fun glassBorder(): BorderStroke? {
     val p = LocalPalette.current
     val glass = LocalGlass.current
     val edge = p.accent.copy(alpha = if (p.light) .28f else .30f)
-    val highlight = if (p.light) Color.White.copy(alpha = .92f) else p.accent.copy(alpha = .42f)
-    return remember(glass, edge, highlight) {
-        if (glass) BorderStroke(1.dp, Brush.linearGradient(listOf(highlight, edge, edge)))
+    val highlight = Color.White.copy(alpha = if (p.light) .95f else .48f)
+    val faint = edge.copy(alpha = .12f)
+    return remember(glass, edge, highlight, faint) {
+        if (glass) BorderStroke(1.dp, Brush.linearGradient(
+            0f to highlight, .22f to edge, .58f to faint, .83f to edge, 1f to highlight.copy(alpha = .24f)))
         else BorderStroke(1.dp, edge)
+    }
+}
+
+/** Specular highlights inside the translucent surface, drawn behind the content.
+ * Surface already clips its child; standalone callers clip before applying this modifier.
+ * No per-card bitmap, blur pass or independent animation is needed.
+ */
+@Composable
+fun Modifier.glassSheen(): Modifier {
+    if (!LocalGlass.current) return this
+    val p = LocalPalette.current
+    return drawWithCache {
+        val white = Color.White.copy(alpha = if (p.light) .40f else .12f)
+        val clear = Color.White.copy(alpha = 0f)
+        val diagonal = Brush.linearGradient(
+            0f to white, .18f to white.copy(alpha = white.alpha * .45f),
+            .40f to clear, .72f to clear, .94f to p.accent.copy(alpha = .055f), 1f to clear,
+            start = Offset.Zero, end = Offset(size.width, size.height * 1.5f))
+        val rim = Brush.verticalGradient(
+            0f to white.copy(alpha = white.alpha * .75f), .22f to clear,
+            .80f to clear, 1f to p.accent.copy(alpha = .045f))
+        onDrawBehind {
+            drawRect(diagonal)
+            drawRect(rim)
+        }
     }
 }
 
@@ -154,8 +181,8 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
     val border = glassBorder()
     BoxWithConstraints(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(CircleShape).background(HifiColors.TabTrack.copy(alpha = if (LocalGlass.current) .40f else .48f))
-            .then(if (border != null) Modifier.border(border, CircleShape) else Modifier).padding(4.dp)
+            .clip(CircleShape).background(HifiColors.TabTrack.copy(alpha = if (LocalGlass.current) .32f else .48f))
+            .glassSheen().then(if (border != null) Modifier.border(border, CircleShape) else Modifier).padding(4.dp)
             .selectableGroup()
     ) {
         val tabWidth = maxOf(maxWidth / tabs.size, 88.dp)
@@ -177,7 +204,7 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
                 }
                 .width(tabWidth).height(42.dp)
                 .clip(CircleShape).background(HifiColors.Selected)
-                .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
+                .glassSheen().then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
         )
         Row(Modifier.fillMaxWidth()) {
             tabs.forEachIndexed { index, name ->
@@ -205,7 +232,7 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
 @Composable
 fun Modifier.edgeScrim(top: Boolean): Modifier {
     val dark = HifiColors.Base.copy(alpha = .92f)
-    val mid = HifiColors.Base.copy(alpha = .65f)
+    val mid = HifiColors.Base.copy(alpha = if (LocalGlass.current) .45f else .65f)
     val clear = HifiColors.Base.copy(alpha = 0f)
     return background(if (top) Brush.verticalGradient(0f to dark, .70f to mid, 1f to clear)
         else Brush.verticalGradient(0f to clear, .30f to mid, 1f to dark))
@@ -216,7 +243,7 @@ fun Modifier.edgeScrim(top: Boolean): Modifier {
 fun PreferenceGroup(content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier = Modifier.fillMaxWidth(), shape = GroupShape,
         color = HifiColors.Tile, contentColor = HifiColors.Text, border = glassBorder(), tonalElevation = 0.dp) {
-        Column(Modifier.padding(horizontal = 12.dp), content = content)
+        Column(Modifier.glassSheen().padding(horizontal = 12.dp), content = content)
     }
 }
 
@@ -243,8 +270,8 @@ fun PreferenceSwitchRow(label: String, checked: Boolean, enabled: Boolean = true
         Text(label, color = if (enabled) p.text else p.secondary,
             style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
-        Box(Modifier.size(width = 46.dp, height = 28.dp).background(track, CircleShape)
-            .then(if (!checked) Modifier.border(1.dp, p.muted.copy(alpha = .45f), CircleShape) else Modifier)
+        Box(Modifier.size(width = 46.dp, height = 28.dp).clip(CircleShape).background(track, CircleShape)
+            .glassSheen().then(if (!checked) Modifier.border(1.dp, p.muted.copy(alpha = .45f), CircleShape) else Modifier)
             .padding(4.dp)) {
             Box(Modifier.offset(x = thumbOffset).size(20.dp).background(thumb, CircleShape))
         }

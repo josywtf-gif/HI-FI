@@ -31,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
@@ -206,7 +207,7 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                     Text(if (settings) "Настройки" else "HI-FI", color = HifiColors.Text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
                     if (!settings) IconButton(onClick = { settings = true },
-                        modifier = Modifier.background(HifiColors.TabTrack.copy(alpha = .50f), CircleShape)) {
+                        modifier = Modifier.clip(CircleShape).background(HifiColors.TabTrack.copy(alpha = .50f), CircleShape).glassSheen()) {
                         Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = HifiColors.Accent)
                     }
                 }
@@ -220,7 +221,7 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                 Surface(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
                         color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, tonalElevation = 0.dp,
                         border = glassBorder() ?: BorderStroke(1.dp, HifiColors.Muted.copy(alpha = .22f)), shadowElevation = 6.dp) {
-                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.glassSheen().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Surface(onClick = { fullPlayer = true }, enabled = current != null, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape,
                                 modifier = Modifier.weight(1f)) {
                                 Column(Modifier.padding(10.dp)) {
@@ -238,7 +239,7 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
     }
     if (fullPlayer && current != null) Dialog(onDismissRequest = { fullPlayer = false }) {
         Surface(color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, border = glassBorder()) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.glassSheen().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.displayLarge)
                 Spacer(Modifier.height(20.dp))
                 Text(current.mediaMetadata.title?.toString().orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -269,8 +270,8 @@ private fun LibraryTile(title: String, subtitle: String, trailing: String?, enab
         animationSpec = tween(180), label = "track selection")
     Surface(onClick = onClick, enabled = enabled, shape = TileShape,
         color = tileColor, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).background(HifiColors.Artwork, GroupShape),
+        Row(Modifier.glassSheen().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(GroupShape).background(HifiColors.Artwork, GroupShape).glassSheen(),
                 contentAlignment = Alignment.Center) {
                 Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.titleLarge)
             }
@@ -297,7 +298,7 @@ private fun MessagePage(title: String, description: String, action: String, modi
 @Composable
 fun SettingsTile(title: String, expanded: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = PlayerShape, color = HifiColors.Panel, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
-        Column {
+        Column(Modifier.glassSheen()) {
             Surface(onClick = onClick, color = Color.Transparent, contentColor = HifiColors.Text, shape = PlayerShape) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
