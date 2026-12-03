@@ -130,8 +130,9 @@ private object ArtworkCache {
 fun TrackArtwork(ref: ArtworkRef?, modifier: Modifier = Modifier, large: Boolean = false) {
     val context = LocalContext.current.applicationContext
     key(ref, large) {
-        val bitmap by produceState<Bitmap?>(null, ref, large) {
-            value = ref?.let { ArtworkCache.load(context, it, large) }
+        var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(context, ref, large) {
+            bitmap = ref?.let { ArtworkCache.load(context, it, large) }
         }
         Box(modifier.clip(if (large) PlayerShape else GroupShape).background(HifiColors.Artwork),
             contentAlignment = Alignment.Center) {
