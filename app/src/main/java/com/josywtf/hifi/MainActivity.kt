@@ -187,10 +187,17 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
     }
     // Observe real scroll consumption without intercepting gestures or changing list state.
     val scrollPulse = remember { mutableLongStateOf(0L) }
-    val scrollObserver = remember {
+    val scrollTravel = remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val pixelsPerDp = density.density
+    val scrollObserver = remember(pixelsPerDp) {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (consumed != Offset.Zero) scrollPulse.longValue++
+                if (consumed != Offset.Zero) {
+                    val delta = if (consumed.y != 0f) consumed.y else consumed.x
+                    scrollTravel.floatValue = (scrollTravel.floatValue + delta / pixelsPerDp) % 360f
+                    scrollPulse.longValue++
+                }
                 return Offset.Zero
             }
         }
@@ -200,21 +207,22 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
         snapshotFlow { scrollPulse.longValue }.collectLatest { pulse ->
             if (pulse == 0L) return@collectLatest
             scrolling = true
-            delay(90)
+            delay(65)
             scrolling = false
         }
     }
+    val reflectionActive = preferences.glass && (scrolling || (!settings && pager.isScrollInProgress))
     val sheen = animateFloatAsState(
-        targetValue = if (preferences.glass && (scrolling || (!settings && pager.isScrollInProgress))) 1f else 0f,
-        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        targetValue = if (reflectionActive) 1f else 0f,
+        animationSpec = tween(if (reflectionActive) 85 else 260, easing = FastOutSlowInEasing),
         label = "scroll reflection"
     )
+    val glassMotion = remember(sheen, scrollTravel) { GlassMotion(sheen, scrollTravel) }
     var topHeight by remember { mutableIntStateOf(0) }
     var bottomHeight by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
     val topSpace = with(density) { topHeight.toDp() }
     val bottomSpace = with(density) { bottomHeight.toDp() }
-    CompositionLocalProvider(LocalGlassSheen provides sheen) {
+    CompositionLocalProvider(LocalGlassSheen provides glassMotion) {
     BoxWithConstraints(Modifier.fillMaxSize().background(HifiColors.Base)
         .then(if (preferences.glass) Modifier.nestedScroll(scrollObserver) else Modifier)) {
         val travel = constraints.maxHeight.coerceAtLeast(1).toFloat()
