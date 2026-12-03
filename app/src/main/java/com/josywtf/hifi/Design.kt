@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -52,8 +55,6 @@ fun paletteFor(theme: ThemeChoice): HifiPalette = when (theme) {
 
 private val LocalPalette = staticCompositionLocalOf { paletteFor(ThemeChoice.SAGE) }
 private val LocalGlass = staticCompositionLocalOf { false }
-internal data class GlassMotion(val strength: State<Float>, val travel: State<Float>)
-internal val LocalGlassSheen = staticCompositionLocalOf<GlassMotion?> { null }
 
 object HifiColors {
     val Base: Color @Composable get() = LocalPalette.current.base
@@ -76,7 +77,7 @@ fun HifiTheme(theme: ThemeChoice, glass: Boolean, content: @Composable () -> Uni
     val p = remember(theme, glass) {
         val original = paletteFor(theme)
         if (!glass) original else original.copy(
-            panel = original.panel.copy(alpha = if (original.light) .79f else .73f),
+            panel = original.panel.copy(alpha = if (original.light) .67f else .54f),
             tile = original.tile.copy(alpha = if (original.light) .65f else .53f),
             selected = original.selected.copy(alpha = if (original.light) .82f else .73f),
             artwork = original.artwork.copy(alpha = .49f),
@@ -115,28 +116,43 @@ fun glassBorder(): BorderStroke? {
     }
 }
 
-/** One cached specular brush, translated by actual scroll travel in the draw phase. */
+/** Subtle reflections anchored to the fixed glass controls, not individual tiles. */
 @Composable
-fun Modifier.glassSheen(): Modifier {
+fun Modifier.edgeReflections(listState: LazyListState, topSpace: Dp, bottomSpace: Dp): Modifier {
     if (!LocalGlass.current) return this
-    val motion = LocalGlassSheen.current ?: return this
     val p = LocalPalette.current
+    val scrolling = listState.isScrollInProgress
+    val strength = animateFloatAsState(
+        targetValue = if (scrolling) 1f else 0f,
+        animationSpec = tween(if (scrolling) 110 else 280, easing = FastOutSlowInEasing),
+        label = "edge reflections"
+    )
+    val tint = lerp(p.accent, Color.White, .38f)
     return drawWithCache {
-        val white = Color.White.copy(alpha = if (p.light) .50f else .25f)
-        val clear = Color.Transparent
-        val diagonal = Brush.linearGradient(
-            0f to clear, .30f to white.copy(alpha = white.alpha * .35f),
-            .50f to white, .70f to white.copy(alpha = white.alpha * .35f), 1f to clear,
-            start = Offset.Zero,
-            end = Offset(size.width * .42f, -minOf(size.height, size.width * .12f)))
-        onDrawBehind {
-            val alpha = motion.strength.value
-            if (alpha > 0f && size.width > 0f) {
-                val phase = ((motion.travel.value / 360f) + 1.5f) % 1f
-                // The band is outside the tile at both wrap points; no visible reset.
-                val shift = size.width * (-.85f + 2.25f * phase)
-                translate(left = shift, top = 0f) {
-                    drawRect(diagonal, topLeft = Offset(-shift, 0f), size = size, alpha = alpha)
+        val top = (topSpace - 18.dp).toPx().coerceIn(0f, size.height)
+        val bottom = (size.height - (bottomSpace - 28.dp).toPx()).coerceIn(top, size.height)
+        val reach = minOf(112.dp.toPx(), (bottom - top) * .44f).coerceAtLeast(1f)
+        val upper = Offset(size.width / 2f, top)
+        val lower = Offset(size.width / 2f, bottom)
+        val horizontalScale = (size.width * .70f / reach).coerceAtLeast(1f)
+        val opacity = if (p.light) .22f else .17f
+        val topBrush = Brush.radialGradient(
+            0f to tint.copy(alpha = opacity * .80f),
+            .40f to tint.copy(alpha = opacity * .30f),
+            1f to tint.copy(alpha = 0f), center = upper, radius = reach)
+        val bottomBrush = Brush.radialGradient(
+            0f to tint.copy(alpha = opacity),
+            .40f to tint.copy(alpha = opacity * .38f),
+            1f to tint.copy(alpha = 0f), center = lower, radius = reach)
+        onDrawWithContent {
+            drawContent()
+            val alpha = strength.value
+            if (alpha > 0f && size.width > 0f && topSpace > 0.dp && bottomSpace > 0.dp && bottom > top) {
+                scale(scaleX = horizontalScale, scaleY = 1f, pivot = upper) {
+                    drawCircle(topBrush, radius = reach, center = upper, alpha = alpha)
+                }
+                scale(scaleX = horizontalScale, scaleY = 1f, pivot = lower) {
+                    drawCircle(bottomBrush, radius = reach, center = lower, alpha = alpha)
                 }
             }
         }
@@ -208,7 +224,7 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
                 }
                 .width(tabWidth).height(42.dp)
                 .clip(CircleShape).background(HifiColors.Selected)
-                .glassSheen().then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
+                .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
         )
         Row(Modifier.fillMaxWidth()) {
             tabs.forEachIndexed { index, name ->
@@ -232,19 +248,14 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
     }
 }
 
-/** Protect fixed controls from scrolling text; fade only at their outer edge. */
+/** Mirrored translucent edge protection; scroll content remains visible behind it. */
 @Composable
 fun Modifier.edgeScrim(top: Boolean): Modifier {
-    val base = HifiColors.Base
-    val clear = base.copy(alpha = 0f)
-    return drawWithCache {
-        val fade = minOf((if (top) 18.dp else 24.dp).toPx(), size.height).coerceAtLeast(1f)
-        val brush = if (top) Brush.verticalGradient(
-            0f to base, 1f to clear, startY = size.height - fade, endY = size.height)
-        else Brush.verticalGradient(
-            0f to clear, 1f to base, startY = 0f, endY = fade)
-        onDrawBehind { drawRect(brush) }
-    }
+    val dark = HifiColors.Base.copy(alpha = .92f)
+    val mid = HifiColors.Base.copy(alpha = if (LocalGlass.current) .45f else .65f)
+    val clear = HifiColors.Base.copy(alpha = 0f)
+    return background(if (top) Brush.verticalGradient(0f to dark, .70f to mid, 1f to clear)
+        else Brush.verticalGradient(0f to clear, .30f to mid, 1f to dark))
 }
 
 /** A single inset group with the same outline as the rest of the interface. */
@@ -252,7 +263,7 @@ fun Modifier.edgeScrim(top: Boolean): Modifier {
 fun PreferenceGroup(content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier = Modifier.fillMaxWidth(), shape = GroupShape,
         color = HifiColors.Tile, contentColor = HifiColors.Text, border = glassBorder(), tonalElevation = 0.dp) {
-        Column(Modifier.glassSheen().padding(horizontal = 12.dp), content = content)
+        Column(Modifier.padding(horizontal = 12.dp), content = content)
     }
 }
 
