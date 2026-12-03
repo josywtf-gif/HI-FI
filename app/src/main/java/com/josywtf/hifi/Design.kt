@@ -52,6 +52,7 @@ fun paletteFor(theme: ThemeChoice): HifiPalette = when (theme) {
 
 private val LocalPalette = staticCompositionLocalOf { paletteFor(ThemeChoice.SAGE) }
 private val LocalGlass = staticCompositionLocalOf { false }
+internal val LocalGlassSheen = staticCompositionLocalOf<State<Float>?> { null }
 
 object HifiColors {
     val Base: Color @Composable get() = LocalPalette.current.base
@@ -108,36 +109,26 @@ fun glassBorder(): BorderStroke? {
     val p = LocalPalette.current
     val glass = LocalGlass.current
     val edge = p.accent.copy(alpha = if (p.light) .28f else .30f)
-    val highlight = Color.White.copy(alpha = if (p.light) .95f else .48f)
-    val faint = edge.copy(alpha = .12f)
-    return remember(glass, edge, highlight, faint) {
-        if (glass) BorderStroke(1.dp, Brush.linearGradient(
-            0f to highlight, .22f to edge, .58f to faint, .83f to edge, 1f to highlight.copy(alpha = .24f)))
-        else BorderStroke(1.dp, edge)
+    return remember(glass, edge) {
+        BorderStroke(1.dp, if (glass) edge.copy(alpha = .16f) else edge)
     }
 }
 
-/** Specular highlights inside the translucent surface, drawn behind the content.
- * Surface already clips its child; standalone callers clip before applying this modifier.
- * No per-card bitmap, blur pass or independent animation is needed.
- */
+/** Draw a soft reflection only while the shared scroll animation is visible. */
 @Composable
 fun Modifier.glassSheen(): Modifier {
     if (!LocalGlass.current) return this
+    val motion = LocalGlassSheen.current ?: return this
     val p = LocalPalette.current
     return drawWithCache {
-        val white = Color.White.copy(alpha = if (p.light) .40f else .12f)
-        val clear = Color.White.copy(alpha = 0f)
+        val white = Color.White.copy(alpha = if (p.light) .25f else .10f)
+        val clear = Color.Transparent
         val diagonal = Brush.linearGradient(
-            0f to white, .18f to white.copy(alpha = white.alpha * .45f),
-            .40f to clear, .72f to clear, .94f to p.accent.copy(alpha = .055f), 1f to clear,
+            0f to clear, .20f to white, .55f to clear, 1f to clear,
             start = Offset.Zero, end = Offset(size.width, size.height * 1.5f))
-        val rim = Brush.verticalGradient(
-            0f to white.copy(alpha = white.alpha * .75f), .22f to clear,
-            .80f to clear, 1f to p.accent.copy(alpha = .045f))
         onDrawBehind {
-            drawRect(diagonal)
-            drawRect(rim)
+            val alpha = motion.value
+            if (alpha > 0f) drawRect(diagonal, alpha = alpha)
         }
     }
 }
@@ -182,7 +173,7 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
     BoxWithConstraints(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
             .clip(CircleShape).background(HifiColors.TabTrack.copy(alpha = if (LocalGlass.current) .32f else .48f))
-            .glassSheen().then(if (border != null) Modifier.border(border, CircleShape) else Modifier).padding(4.dp)
+            .then(if (border != null) Modifier.border(border, CircleShape) else Modifier).padding(4.dp)
             .selectableGroup()
     ) {
         val tabWidth = maxOf(maxWidth / tabs.size, 88.dp)
@@ -271,7 +262,7 @@ fun PreferenceSwitchRow(label: String, checked: Boolean, enabled: Boolean = true
             style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         Box(Modifier.size(width = 46.dp, height = 28.dp).clip(CircleShape).background(track, CircleShape)
-            .glassSheen().then(if (!checked) Modifier.border(1.dp, p.muted.copy(alpha = .45f), CircleShape) else Modifier)
+            .then(if (!checked) Modifier.border(1.dp, p.muted.copy(alpha = .45f), CircleShape) else Modifier)
             .padding(4.dp)) {
             Box(Modifier.offset(x = thumbOffset).size(20.dp).background(thumb, CircleShape))
         }

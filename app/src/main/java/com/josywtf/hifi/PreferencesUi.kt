@@ -95,7 +95,7 @@ fun PreferencesPage(prefs: LibraryPreferences, store: PreferenceStore, onChange:
                     PreferenceDivider()
                     PreferenceSwitchRow("Матовое стекло", prefs.glass) { onChange(prefs.copy(glass = it)) }
                 }
-                Text("Полупрозрачные поверхности и мягкие отражения.", color = HifiColors.Secondary,
+                Text("Полупрозрачные поверхности и мягкие отражения при прокрутке.", color = HifiColors.Secondary,
                     style = MaterialTheme.typography.bodySmall)
             }
         }

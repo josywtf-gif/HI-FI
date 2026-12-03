@@ -11,6 +11,7 @@ import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.expandVertically
@@ -35,6 +36,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +51,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -153,12 +159,38 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                 it.play() }
         }
     }
+    // Observe real scroll consumption without intercepting gestures or changing list state.
+    val scrollPulse = remember { mutableLongStateOf(0L) }
+    val scrollObserver = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed != Offset.Zero) scrollPulse.longValue++
+                return Offset.Zero
+            }
+        }
+    }
+    var scrolling by remember { mutableStateOf(false) }
+    LaunchedEffect(scrollPulse) {
+        snapshotFlow { scrollPulse.longValue }.collectLatest { pulse ->
+            if (pulse == 0L) return@collectLatest
+            scrolling = true
+            delay(90)
+            scrolling = false
+        }
+    }
+    val sheen = animateFloatAsState(
+        targetValue = if (preferences.glass && (scrolling || (!settings && pager.isScrollInProgress))) 1f else 0f,
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "scroll reflection"
+    )
     var topHeight by remember { mutableIntStateOf(0) }
     var bottomHeight by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val topSpace = with(density) { topHeight.toDp() }
     val bottomSpace = with(density) { bottomHeight.toDp() }
-    Box(Modifier.fillMaxSize().background(HifiColors.Base)) {
+    CompositionLocalProvider(LocalGlassSheen provides sheen) {
+    Box(Modifier.fillMaxSize().background(HifiColors.Base)
+        .then(if (preferences.glass) Modifier.nestedScroll(scrollObserver) else Modifier)) {
         LivingBackground(Modifier.matchParentSize(), animated = preferences.animated)
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (settings) PreferencesPage(preferences, store, onPreferences, topSpace, bottomSpace) { refresh++ }
@@ -237,9 +269,10 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
             }
         }
     }
+    }
     if (fullPlayer && current != null) Dialog(onDismissRequest = { fullPlayer = false }) {
         Surface(color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, border = glassBorder()) {
-            Column(Modifier.glassSheen().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.displayLarge)
                 Spacer(Modifier.height(20.dp))
                 Text(current.mediaMetadata.title?.toString().orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -271,7 +304,7 @@ private fun LibraryTile(title: String, subtitle: String, trailing: String?, enab
     Surface(onClick = onClick, enabled = enabled, shape = TileShape,
         color = tileColor, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.glassSheen().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(GroupShape).background(HifiColors.Artwork, GroupShape).glassSheen(),
+            Box(Modifier.size(42.dp).clip(GroupShape).background(HifiColors.Artwork, GroupShape),
                 contentAlignment = Alignment.Center) {
                 Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.titleLarge)
             }
