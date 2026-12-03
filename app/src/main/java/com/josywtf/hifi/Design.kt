@@ -81,7 +81,7 @@ fun LivingBackground(modifier: Modifier = Modifier) {
 fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
     BoxWithConstraints(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(CircleShape).background(HifiColors.TabTrack).padding(4.dp)
+            .clip(CircleShape).background(HifiColors.TabTrack.copy(alpha = .48f)).padding(4.dp)
             .selectableGroup()
     ) {
         val tabWidth = maxWidth / tabs.size
@@ -113,4 +113,13 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
             }
         }
     }
+}
+
+/** Mirrored translucent edge protection; scroll content remains visible behind it. */
+fun Modifier.edgeScrim(top: Boolean): Modifier {
+    val dark = HifiColors.Base.copy(alpha = .92f)
+    val mid = HifiColors.Base.copy(alpha = .65f)
+    val clear = HifiColors.Base.copy(alpha = 0f)
+    return background(if (top) Brush.verticalGradient(0f to dark, .70f to mid, 1f to clear)
+        else Brush.verticalGradient(0f to clear, .30f to mid, 1f to dark))
 }
