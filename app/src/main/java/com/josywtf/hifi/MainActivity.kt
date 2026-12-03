@@ -2,6 +2,7 @@ package com.josywtf.hifi
 
 import android.content.ComponentName
 import android.os.Bundle
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -12,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.expandVertically
@@ -20,6 +22,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -44,7 +49,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.Job
+import kotlin.math.roundToInt
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -136,14 +143,33 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
     }
     val tabs = MusicTab.entries.filter { it in preferences.tabs }
     val pager = rememberPagerState(pageCount = { tabs.size })
-    var fullPlayer by remember { mutableStateOf(false) }
+    var expansion by remember { mutableFloatStateOf(0f) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+    var dragStart by remember { mutableFloatStateOf(0f) }
+    fun settlePlayer(open: Boolean) {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            animate(expansion, if (open) 1f else 0f, animationSpec = tween(280, easing = FastOutSlowInEasing)) { value, _ ->
+                expansion = value.coerceIn(0f, 1f)
+            }
+        }
+    }
+    val artworkById = remember(tracks) { tracks.associateBy { it.uri.toString() } }
+    val currentArtwork = remember(current?.mediaId, artworkById) {
+        current?.mediaId?.takeIf { it.isNotBlank() }?.let { id ->
+            artworkById[id]?.artwork ?: ArtworkRef(Uri.parse(id))
+        }
+    }
+    LaunchedEffect(current == null) {
+        if (current == null && expansion > 0f) settlePlayer(false)
+    }
     var group by remember { mutableStateOf<Pair<MusicTab, String>?>(null) }
     LaunchedEffect(tabs) {
         if (pager.currentPage >= tabs.size) pager.scrollToPage(tabs.lastIndex)
         if (group?.first?.let { it !in tabs } == true) group = null
     }
-    BackHandler(settings || (group != null && group?.first == tabs.getOrNull(pager.currentPage))) {
-        if (settings) settings = false else group = null
+    BackHandler(expansion > 0f || settings || (group != null && group?.first == tabs.getOrNull(pager.currentPage))) {
+        if (expansion > 0f) settlePlayer(false) else if (settings) settings = false else group = null
     }
     fun play(queue: List<Track>, index: Int) {
         val c = controller ?: return
@@ -189,8 +215,26 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
     val topSpace = with(density) { topHeight.toDp() }
     val bottomSpace = with(density) { bottomHeight.toDp() }
     CompositionLocalProvider(LocalGlassSheen provides sheen) {
-    Box(Modifier.fillMaxSize().background(HifiColors.Base)
+    BoxWithConstraints(Modifier.fillMaxSize().background(HifiColors.Base)
         .then(if (preferences.glass) Modifier.nestedScroll(scrollObserver) else Modifier)) {
+        val travel = constraints.maxHeight.coerceAtLeast(1).toFloat()
+        val flingThreshold = with(LocalDensity.current) { 600.dp.toPx() }
+        val dragState = rememberDraggableState { delta ->
+            expansion = (expansion - delta / travel).coerceIn(0f, 1f)
+        }
+        val playerDrag = Modifier.draggable(
+            state = dragState, orientation = Orientation.Vertical, enabled = current != null,
+            onDragStarted = { settleJob?.cancel(); dragStart = expansion },
+            onDragStopped = { velocity ->
+                val open = when {
+                    velocity < -flingThreshold -> true
+                    velocity > flingThreshold -> false
+                    dragStart < .5f -> expansion > .16f
+                    else -> expansion > .84f
+                }
+                settlePlayer(open)
+            }
+        )
         LivingBackground(Modifier.matchParentSize(), animated = preferences.animated)
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
             if (settings) PreferencesPage(preferences, store, onPreferences, topSpace, bottomSpace) { refresh++ }
@@ -217,13 +261,14 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                         if (controllerFailed) item { Text("Не удалось подключиться к аудиодвижку", color = HifiColors.Secondary) }
                         if (tab != MusicTab.TRACKS && selected == null) {
                             items(groups.keys.sorted(), key = { it }) { name ->
-                                LibraryTile(name, groups[name].orEmpty().size.toString() + " треков", null, true) { group = tab to name }
+                                LibraryTile(name, groups[name].orEmpty().size.toString() + " треков", null, true,
+                                    artwork = groups[name]?.firstOrNull()?.artwork) { group = tab to name }
                             }
                         } else {
                             if (selected != null) item { TextButton(onClick = { group = null }) { Text("‹  " + selected) } }
                             items(visible, key = { it.uri.toString() }) { track ->
                                 LibraryTile(track.title, track.artist, timeLabel(track.duration), controller != null,
-                                    selected = current?.mediaId == track.uri.toString()) { play(visible, visible.indexOf(track)) }
+                                    selected = current?.mediaId == track.uri.toString(), artwork = track.artwork) { play(visible, visible.indexOf(track)) }
                             }
                         }
                     }
@@ -250,16 +295,19 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                 .onSizeChanged { bottomHeight = it.height }.edgeScrim(top = false)
                 .navigationBarsPadding().padding(top = 24.dp, bottom = 8.dp)) {
                 UpdateControl(visible = settings)
-                Surface(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
+                Surface(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().then(playerDrag),
                         color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, tonalElevation = 0.dp,
                         border = glassBorder() ?: BorderStroke(1.dp, HifiColors.Muted.copy(alpha = .22f)), shadowElevation = 6.dp) {
                         Row(Modifier.glassSheen().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(onClick = { fullPlayer = true }, enabled = current != null, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape,
+                            Surface(onClick = { settlePlayer(true) }, enabled = current != null, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape,
                                 modifier = Modifier.weight(1f)) {
-                                Column(Modifier.padding(10.dp)) {
+                                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    TrackArtwork(currentArtwork, Modifier.size(46.dp))
+                                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                     Text(current?.mediaMetadata?.title?.toString() ?: "Ничего не играет", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                                     Text(if (playbackError != null) "Ошибка воспроизведения" else current?.mediaMetadata?.artist?.toString() ?: "Выберите трек", maxLines = 1, overflow = TextOverflow.Ellipsis, color = HifiColors.Secondary, style = MaterialTheme.typography.bodySmall)
                                     LinearProgressIndicator(progress = { if (duration > 0 && current != null) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                                }
                                 }
                             }
                             Button(onClick = { toggle() }, enabled = current != null, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(if (playing) "Ⅱ" else "▶", style = MaterialTheme.typography.titleLarge) }
@@ -268,46 +316,32 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                     }
             }
         }
-    }
-    }
-    if (fullPlayer && current != null) Dialog(onDismissRequest = { fullPlayer = false }) {
-        Surface(color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, border = glassBorder()) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.displayLarge)
-                Spacer(Modifier.height(20.dp))
-                Text(current.mediaMetadata.title?.toString().orEmpty(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(current.mediaMetadata.artist?.toString().orEmpty(), color = HifiColors.Secondary)
-                var scrubbing by remember(current.mediaId) { mutableStateOf<Float?>(null) }
-                Slider(value = scrubbing ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-                    onValueChange = { scrubbing = it }, onValueChangeFinished = {
-                        scrubbing?.let { player?.seekTo((it * duration).toLong()) }; scrubbing = null
-                    }, enabled = duration > 0)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(timeLabel(position)); Text(timeLabel(duration))
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { player?.seekToPrevious() }) { Text("‹‹") }
-                    Button(onClick = { toggle() }) { Text(if (playing) "Пауза" else "Играть") }
-                    TextButton(onClick = { player?.seekToNextMediaItem() }) { Text("››") }
-                }
-                if (playbackError != null) Text("Не удалось воспроизвести файл", color = HifiColors.Secondary)
-                TextButton(onClick = { fullPlayer = false }) { Text("Закрыть") }
-            }
+        if (expansion > 0f && current != null) {
+            FullPlayerScreen(
+                modifier = Modifier.fillMaxSize()
+                    .offset { IntOffset(0, ((1f - expansion) * travel).roundToInt()) }
+                    .then(playerDrag),
+                animated = preferences.animated,
+                artwork = currentArtwork, title = current.mediaMetadata.title?.toString().orEmpty(),
+                artist = current.mediaMetadata.artist?.toString().orEmpty(), mediaId = current.mediaId,
+                position = position, duration = duration, playing = playing, hasError = playbackError != null,
+                onClose = { settlePlayer(false) }, onToggle = { toggle() },
+                onPrevious = { player?.seekToPrevious() }, onNext = { player?.seekToNextMediaItem() },
+                onSeek = { player?.seekTo(it) }
+            )
         }
+    }
     }
 }
 
 @Composable
-private fun LibraryTile(title: String, subtitle: String, trailing: String?, enabled: Boolean, selected: Boolean = false, onClick: () -> Unit) {
+private fun LibraryTile(title: String, subtitle: String, trailing: String?, enabled: Boolean, selected: Boolean = false, artwork: ArtworkRef? = null, onClick: () -> Unit) {
     val tileColor by animateColorAsState(if (selected) HifiColors.Selected else HifiColors.Tile,
         animationSpec = tween(180), label = "track selection")
     Surface(onClick = onClick, enabled = enabled, shape = TileShape,
         color = tileColor, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.glassSheen().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(GroupShape).background(HifiColors.Artwork, GroupShape),
-                contentAlignment = Alignment.Center) {
-                Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.titleLarge)
-            }
+            TrackArtwork(artwork, Modifier.size(42.dp))
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)

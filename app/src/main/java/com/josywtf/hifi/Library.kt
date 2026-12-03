@@ -11,7 +11,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 data class Track(val uri: Uri, val title: String, val artist: String, val album: String, val duration: Long,
-    val folder: String, val genre: String) {
+    val folder: String, val genre: String, val artworkVersion: String = "") {
+    val artwork: ArtworkRef get() = ArtworkRef(uri, artworkVersion)
     fun mediaItem(): MediaItem = MediaItem.Builder().setUri(uri).setMediaId(uri.toString())
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).build())
         .build()
@@ -28,7 +29,8 @@ suspend fun scanLibrary(context: Context, folders: Set<Uri>): List<Track> = with
     val visited = hashSetOf<String>()
     val resolver = context.contentResolver
     val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-        DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE)
     for (tree in folders.sortedBy { it.toString() }) {
         val pending = ArrayDeque<Pair<String, String>>()
         pending.add(DocumentsContract.getTreeDocumentId(tree) to folderLabel(tree))
@@ -37,16 +39,22 @@ suspend fun scanLibrary(context: Context, folders: Set<Uri>): List<Track> = with
             val (id, folder) = pending.removeFirst()
             if (!visited.add(tree.authority + "|" + id)) continue
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-            val files = mutableListOf<Triple<String, String, String>>()
+            val files = mutableListOf<Pair<Triple<String, String, String>, String>>()
             val cursor = resolver.query(children, columns, null, null, null)
                 ?: error("Папка недоступна")
             cursor.use {
                 while (it.moveToNext()) {
                     ensureActive()
-                    files.add(Triple(it.getString(0), it.getString(1) ?: "Без названия", it.getString(2) ?: ""))
+                    val modified = it.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    val size = it.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    val version = listOf(modified, size).joinToString(":") { index ->
+                        if (index >= 0 && !it.isNull(index)) it.getLong(index).toString() else ""
+                    }
+                    files.add(Triple(it.getString(0), it.getString(1) ?: "Без названия", it.getString(2) ?: "") to version)
                 }
             }
-            for ((child, name, mime) in files) {
+            for ((file, version) in files) {
+                val (child, name, mime) = file
                 ensureActive()
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     pending.add(child to "$folder/$name")
@@ -54,7 +62,7 @@ suspend fun scanLibrary(context: Context, folders: Set<Uri>): List<Track> = with
                     val key = tree.authority + "|" + child
                     if (result.containsKey(key)) continue
                     val uri = DocumentsContract.buildDocumentUriUsingTree(tree, child)
-                    result[key] = readTrack(context, uri, name, folder)
+                    result[key] = readTrack(context, uri, name, folder).copy(artworkVersion = version)
                 }
             }
         }
