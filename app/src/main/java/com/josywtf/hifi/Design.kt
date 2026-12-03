@@ -132,7 +132,7 @@ fun Modifier.glassSheen(): Modifier {
         onDrawBehind {
             val alpha = motion.strength.value
             if (alpha > 0f && size.width > 0f) {
-                val phase = ((motion.travel.value / 360f) + 1f) % 1f
+                val phase = ((motion.travel.value / 360f) + 1.5f) % 1f
                 // The band is outside the tile at both wrap points; no visible reset.
                 val shift = size.width * (-.85f + 2.25f * phase)
                 translate(left = shift, top = 0f) {
