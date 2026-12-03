@@ -39,13 +39,13 @@ fun PreferencesPage(prefs: LibraryPreferences, store: PreferenceStore, onChange:
         item {
             SettingsTile("Вкладки", expanded == "tabs", { toggle("tabs") }) {
                 Text("Выберите разделы медиатеки. Хотя бы один должен оставаться включённым.", color = HifiColors.Secondary)
-                MusicTab.entries.forEach { tab ->
-                    val checked = tab in prefs.tabs
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tab.label, modifier = Modifier.weight(1f))
-                        Switch(checked = checked, colors = preferenceSwitchColors(), enabled = !checked || prefs.tabs.size > 1, onCheckedChange = { enabled ->
+                PreferenceGroup {
+                    MusicTab.entries.forEachIndexed { index, tab ->
+                        if (index > 0) PreferenceDivider()
+                        val checked = tab in prefs.tabs
+                        PreferenceSwitchRow(tab.label, checked, enabled = !checked || prefs.tabs.size > 1) { enabled ->
                             onChange(prefs.copy(tabs = if (enabled) prefs.tabs + tab else prefs.tabs - tab))
-                        })
+                        }
                     }
                 }
             }
@@ -54,14 +54,17 @@ fun PreferencesPage(prefs: LibraryPreferences, store: PreferenceStore, onChange:
             SettingsTile("Папки с музыкой", expanded == "folders", { toggle("folders") }) {
                 Text("Сканируются только выбранные папки и их вложенные каталоги.", color = HifiColors.Secondary)
                 if (prefs.folders.isEmpty()) Text("Папки не выбраны")
-                prefs.folders.sortedBy { it.toString() }.forEach { uri ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (prefs.folders.isNotEmpty()) PreferenceGroup {
+                prefs.folders.sortedBy { it.toString() }.forEachIndexed { index, uri ->
+                    if (index > 0) PreferenceDivider()
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(folderLabel(uri), Modifier.weight(1f))
                         TextButton(onClick = {
                             // Keep the read grant so the currently playing queue is not interrupted.
                             onChange(prefs.copy(folders = prefs.folders - uri))
                         }) { Text("Убрать") }
                     }
+                }
                 }
                 Button(onClick = { picker.launch(null) }, modifier = Modifier.fillMaxWidth()) { Text("Добавить папку") }
                 OutlinedButton(onClick = onRefresh, enabled = prefs.folders.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Обновить медиатеку") }
@@ -70,10 +73,12 @@ fun PreferencesPage(prefs: LibraryPreferences, store: PreferenceStore, onChange:
         }
         item {
             SettingsTile("Оформление", expanded == "theme", { toggle("theme") }) {
-                ThemeChoice.entries.forEach { choice ->
+                PreferenceGroup {
+                ThemeChoice.entries.forEachIndexed { index, choice ->
+                    if (index > 0) PreferenceDivider()
                     val p = paletteFor(choice)
                     Row(Modifier.fillMaxWidth().selectable(selected = prefs.theme == choice, role = Role.RadioButton,
-                        onClick = { onChange(prefs.copy(theme = choice, animated = store.animationFor(choice))) }).padding(vertical = 5.dp),
+                        onClick = { onChange(prefs.copy(theme = choice, animated = store.animationFor(choice))) }).heightIn(min = 52.dp).padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(30.dp).background(p.base, CircleShape), contentAlignment = Alignment.Center) {
                             Box(Modifier.size(16.dp).background(p.accent, CircleShape))
@@ -83,14 +88,12 @@ fun PreferencesPage(prefs: LibraryPreferences, store: PreferenceStore, onChange:
                         RadioButton(selected = prefs.theme == choice, onClick = null)
                     }
                 }
-                HorizontalDivider()
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Анимированный фон", Modifier.weight(1f))
-                    Switch(checked = prefs.animated, colors = preferenceSwitchColors(), onCheckedChange = { onChange(prefs.copy(animated = it)) })
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Матовое стекло", Modifier.weight(1f))
-                    Switch(checked = prefs.glass, colors = preferenceSwitchColors(), onCheckedChange = { onChange(prefs.copy(glass = it)) })
+                Spacer(Modifier.height(4.dp))
+                PreferenceGroup {
+                    PreferenceSwitchRow("Анимированный фон", prefs.animated) { onChange(prefs.copy(animated = it)) }
+                    PreferenceDivider()
+                    PreferenceSwitchRow("Матовое стекло", prefs.glass) { onChange(prefs.copy(glass = it)) }
                 }
                 Text("Полупрозрачные поверхности и мягкие отражения.", color = HifiColors.Secondary,
                     style = MaterialTheme.typography.bodySmall)
@@ -107,11 +110,3 @@ fun PreferencesPage(prefs: LibraryPreferences, store: PreferenceStore, onChange:
     }
 }
 
-@Composable
-private fun preferenceSwitchColors(): SwitchColors = SwitchDefaults.colors(
-    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-    checkedTrackColor = HifiColors.Accent,
-    uncheckedThumbColor = HifiColors.Muted,
-    uncheckedTrackColor = HifiColors.Artwork,
-    uncheckedBorderColor = HifiColors.Muted
-)

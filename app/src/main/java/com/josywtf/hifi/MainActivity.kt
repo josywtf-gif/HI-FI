@@ -270,7 +270,7 @@ private fun LibraryTile(title: String, subtitle: String, trailing: String?, enab
     Surface(onClick = onClick, enabled = enabled, shape = TileShape,
         color = tileColor, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).background(HifiColors.Artwork, TileShape),
+            Box(Modifier.size(42.dp).background(HifiColors.Artwork, GroupShape),
                 contentAlignment = Alignment.Center) {
                 Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.titleLarge)
             }
@@ -296,11 +296,11 @@ private fun MessagePage(title: String, description: String, action: String, modi
 
 @Composable
 fun SettingsTile(title: String, expanded: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = TileShape, color = HifiColors.Tile, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = PlayerShape, color = HifiColors.Panel, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
         Column {
-            Surface(onClick = onClick, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape) {
-                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Surface(onClick = onClick, color = Color.Transparent, contentColor = HifiColors.Text, shape = PlayerShape) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, animationSpec = tween(160, easing = FastOutSlowInEasing), label = "arrow")
                     Icon(Icons.Default.KeyboardArrowDown, contentDescription = if (expanded) "Свернуть" else "Раскрыть",
                         modifier = Modifier.rotate(rotation))
