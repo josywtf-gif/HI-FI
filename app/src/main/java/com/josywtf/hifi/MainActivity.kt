@@ -1,18 +1,13 @@
 package com.josywtf.hifi
 
-import android.Manifest
 import android.content.ComponentName
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.core.view.WindowCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -53,27 +48,40 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         cleanupInstalledUpdates(this)
-        setContent { HifiTheme { HifiApp() } }
+        val store = PreferenceStore(this)
+        setContent {
+            var preferences by remember { mutableStateOf(store.read()) }
+            val light = preferences.theme == ThemeChoice.LIGHT
+            SideEffect {
+                val bars = WindowCompat.getInsetsController(window, window.decorView)
+                bars.isAppearanceLightStatusBars = light
+                bars.isAppearanceLightNavigationBars = light
+            }
+            HifiTheme(preferences.theme) {
+                HifiApp(preferences, store) { updated ->
+                    store.write(updated)
+                    preferences = updated
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun HifiApp() {
+private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onPreferences: (LibraryPreferences) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
-        else Manifest.permission.READ_EXTERNAL_STORAGE
-    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     var tracks by remember { mutableStateOf(emptyList<Track>()) }
     var loading by remember { mutableStateOf(false) }
     var scanError by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
-    LaunchedEffect(granted, refresh) {
-        if (!granted) return@LaunchedEffect
-        loading = true
+    var settings by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(preferences.folders, refresh) {
+        tracks = emptyList()
         scanError = false
-        try { tracks = scanLibrary(context) }
+        if (preferences.folders.isEmpty()) { loading = false; return@LaunchedEffect }
+        loading = true
+        try { tracks = scanLibrary(context, preferences.folders) }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { scanError = true }
         finally { loading = false }
@@ -115,11 +123,17 @@ private fun HifiApp() {
             delay(350)
         }
     }
-    val tabs = listOf("Треки", "Альбомы", "Артисты", "Настройки")
+    val tabs = MusicTab.entries.filter { it in preferences.tabs }
     val pager = rememberPagerState(pageCount = { tabs.size })
     var fullPlayer by remember { mutableStateOf(false) }
-    var group by remember { mutableStateOf<Pair<Int, String>?>(null) }
-    BackHandler(group != null && group?.first == pager.currentPage) { group = null }
+    var group by remember { mutableStateOf<Pair<MusicTab, String>?>(null) }
+    LaunchedEffect(tabs) {
+        if (pager.currentPage >= tabs.size) pager.scrollToPage(tabs.lastIndex)
+        if (group?.first?.let { it !in tabs } == true) group = null
+    }
+    BackHandler(settings || (group != null && group?.first == tabs.getOrNull(pager.currentPage))) {
+        if (settings) settings = false else group = null
+    }
     fun play(queue: List<Track>, index: Int) {
         val c = controller ?: return
         c.setMediaItems(queue.map { it.mediaItem() }, index, 0)
@@ -140,26 +154,33 @@ private fun HifiApp() {
     val topSpace = with(density) { topHeight.toDp() }
     val bottomSpace = with(density) { bottomHeight.toDp() }
     Box(Modifier.fillMaxSize().background(HifiColors.Base)) {
-        LivingBackground(Modifier.matchParentSize())
+        LivingBackground(Modifier.matchParentSize(), animated = preferences.animated)
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) { page ->
-                if (page == 3) SettingsPage(topSpace, bottomSpace)
-                else if (!granted) MessagePage("Медиатека", "Разрешите доступ к аудиофайлам на устройстве.", "Разрешить", Modifier.padding(top = topSpace, bottom = bottomSpace)) { launcher.launch(permission) }
+            if (settings) PreferencesPage(preferences, store, onPreferences, topSpace, bottomSpace) { refresh++ }
+            else HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) { page ->
+                val tab = tabs.getOrNull(page) ?: return@HorizontalPager
+                if (preferences.folders.isEmpty()) MessagePage("Медиатека", "Выберите папки с музыкой в настройках.", "Выбрать папки", Modifier.padding(top = topSpace, bottom = bottomSpace)) { settings = true }
                 else if (loading) Box(Modifier.fillMaxSize().padding(top = topSpace, bottom = bottomSpace), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                else if (scanError) MessagePage("Не удалось прочитать медиатеку", "Проверьте доступ к файлам.", "Повторить", Modifier.padding(top = topSpace, bottom = bottomSpace)) { refresh++ }
+                else if (scanError) MessagePage("Не удалось прочитать медиатеку", "Проверьте выбранные папки и разрешения.", "Настройки", Modifier.padding(top = topSpace, bottom = bottomSpace)) { settings = true }
                 else if (tracks.isEmpty()) MessagePage("Пока нет музыки", "Добавьте аудиофайлы на устройство и обновите медиатеку.", "Обновить", Modifier.padding(top = topSpace, bottom = bottomSpace)) { refresh++ }
                 else {
-                    val groups = remember(tracks, page) {
-                        when (page) { 1 -> tracks.groupBy { it.album + " • " + it.artist }; 2 -> tracks.groupBy { it.artist }; else -> emptyMap() }
+                    val groups = remember(tracks, tab) {
+                        when (tab) {
+                            MusicTab.ALBUMS -> tracks.groupBy { it.album + " • " + it.artist }
+                            MusicTab.ARTISTS -> tracks.groupBy { it.artist }
+                            MusicTab.FOLDERS -> tracks.groupBy { it.folder }
+                            MusicTab.GENRES -> tracks.groupBy { it.genre }
+                            MusicTab.TRACKS -> emptyMap()
+                        }
                     }
-                    val selected = group?.takeIf { it.first == page }?.second
-                    val visible = if (page == 0) tracks else groups[selected].orEmpty()
+                    val selected = group?.takeIf { it.first == tab && it.second in groups }?.second
+                    val visible = if (tab == MusicTab.TRACKS) tracks else groups[selected].orEmpty()
                     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, topSpace, 16.dp, bottomSpace),
                         verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (controllerFailed) item { Text("Не удалось подключиться к аудиодвижку", color = HifiColors.Secondary) }
-                        if (page != 0 && selected == null) {
+                        if (tab != MusicTab.TRACKS && selected == null) {
                             items(groups.keys.sorted(), key = { it }) { name ->
-                                LibraryTile(name, groups[name].orEmpty().size.toString() + " треков", null, true) { group = page to name }
+                                LibraryTile(name, groups[name].orEmpty().size.toString() + " треков", null, true) { group = tab to name }
                             }
                         } else {
                             if (selected != null) item { TextButton(onClick = { group = null }) { Text("‹  " + selected) } }
@@ -175,39 +196,39 @@ private fun HifiApp() {
                 .onSizeChanged { topHeight = it.height }.edgeScrim(top = true).statusBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 16.dp, top = 6.dp, bottom = 2.dp)
                     .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("HI-FI", color = HifiColors.Text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    if (settings) IconButton(onClick = { settings = false }) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Назад")
+                    }
+                    Text(if (settings) "Настройки" else "HI-FI", color = HifiColors.Text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
-                    if (pager.currentPage != 3) IconButton(onClick = { refresh++ }, enabled = granted,
+                    if (!settings) IconButton(onClick = { settings = true },
                         modifier = Modifier.background(HifiColors.TabTrack.copy(alpha = .50f), CircleShape)) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Обновить медиатеку",
-                            tint = if (granted) HifiColors.Accent else HifiColors.Muted)
+                        Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = HifiColors.Accent)
                     }
                 }
-                BubbleTabs(tabs, pager) { index -> scope.launch { pager.animateScrollToPage(index) } }
+                if (!settings) BubbleTabs(tabs.map { it.label }, pager) { index -> scope.launch { pager.animateScrollToPage(index) } }
                 Spacer(Modifier.height(18.dp))
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                 .onSizeChanged { bottomHeight = it.height }.edgeScrim(top = false)
                 .navigationBarsPadding().padding(top = 24.dp, bottom = 8.dp)) {
-                UpdateControl(visible = pager.currentPage == 3)
-                if (current != null) {
-                    Surface(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
+                UpdateControl(visible = settings)
+                Surface(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
                         color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, tonalElevation = 0.dp,
                         border = BorderStroke(1.dp, HifiColors.Muted.copy(alpha = .22f)), shadowElevation = 6.dp) {
                         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(onClick = { fullPlayer = true }, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape,
+                            Surface(onClick = { fullPlayer = true }, enabled = current != null, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape,
                                 modifier = Modifier.weight(1f)) {
                                 Column(Modifier.padding(10.dp)) {
-                                    Text(current.mediaMetadata.title?.toString() ?: "Трек", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                    Text(if (playbackError != null) "Ошибка воспроизведения" else current.mediaMetadata.artist?.toString().orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, color = HifiColors.Secondary, style = MaterialTheme.typography.bodySmall)
-                                    if (duration > 0) LinearProgressIndicator(progress = { (position.toFloat() / duration).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                                    Text(current?.mediaMetadata?.title?.toString() ?: "Ничего не играет", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                    Text(if (playbackError != null) "Ошибка воспроизведения" else current?.mediaMetadata?.artist?.toString() ?: "Выберите трек", maxLines = 1, overflow = TextOverflow.Ellipsis, color = HifiColors.Secondary, style = MaterialTheme.typography.bodySmall)
+                                    LinearProgressIndicator(progress = { if (duration > 0 && current != null) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
                                 }
                             }
-                            Button(onClick = { toggle() }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(if (playing) "Ⅱ" else "▶", style = MaterialTheme.typography.titleLarge) }
+                            Button(onClick = { toggle() }, enabled = current != null, contentPadding = PaddingValues(horizontal = 12.dp)) { Text(if (playing) "Ⅱ" else "▶", style = MaterialTheme.typography.titleLarge) }
                             TextButton(onClick = { player?.seekToNextMediaItem() }, enabled = remember(revision, player) { player?.hasNextMediaItem() == true }) { Text("»", style = MaterialTheme.typography.titleLarge) }
                         }
                     }
-                }
             }
         }
     }
@@ -270,23 +291,7 @@ private fun MessagePage(title: String, description: String, action: String, modi
 }
 
 @Composable
-private fun SettingsPage(topSpace: androidx.compose.ui.unit.Dp, bottomSpace: androidx.compose.ui.unit.Dp) {
-    val context = LocalContext.current
-    var expanded by remember { mutableStateOf(false) }
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, topSpace, 16.dp, bottomSpace), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            SettingsTile("О программе", expanded, { expanded = !expanded }) {
-                Text("HI-FI · " + BuildConfig.VERSION_NAME)
-                Text("Разработчик: josywtf", color = HifiColors.Secondary)
-                Text("Локальная музыка · Android Media3", color = HifiColors.Secondary)
-                TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/josywtf-gif/HI-FI"))) } }) { Text("GitHub") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SettingsTile(title: String, expanded: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsTile(title: String, expanded: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Surface(shape = TileShape, color = HifiColors.Tile, contentColor = HifiColors.Text, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.animateContentSize()) {
             Surface(onClick = onClick, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape) {

@@ -1,37 +1,81 @@
 package com.josywtf.hifi
 
-import android.content.ContentUris
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.provider.MediaStore
+import android.provider.DocumentsContract
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-data class Track(val uri: Uri, val title: String, val artist: String, val album: String, val duration: Long) {
+data class Track(val uri: Uri, val title: String, val artist: String, val album: String, val duration: Long,
+    val folder: String, val genre: String) {
     fun mediaItem(): MediaItem = MediaItem.Builder().setUri(uri).setMediaId(uri.toString())
         .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist).setAlbumTitle(album).build())
         .build()
 }
 
-suspend fun scanLibrary(context: Context): List<Track> = withContext(Dispatchers.IO) {
-    val result = mutableListOf<Track>()
-    val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    val columns = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE,
-        MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM, MediaStore.Audio.Media.DURATION)
-    context.contentResolver.query(collection, columns,
-        MediaStore.Audio.Media.IS_MUSIC + " != 0", null,
-        MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC")?.use { cursor ->
-        while (cursor.moveToNext()) {
-            result += Track(ContentUris.withAppendedId(collection, cursor.getLong(0)),
-                cursor.getString(1)?.takeIf { it.isNotBlank() } ?: "Без названия",
-                cursor.getString(2)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: "Неизвестный исполнитель",
-                cursor.getString(3)?.takeUnless { it.isBlank() || it == "<unknown>" } ?: "Без альбома",
-                cursor.getLong(4))
+fun folderLabel(uri: Uri): String = runCatching {
+    DocumentsContract.getTreeDocumentId(uri).substringAfter(':').ifBlank { DocumentsContract.getTreeDocumentId(uri) }
+}.getOrDefault(uri.lastPathSegment ?: "Папка")
+
+private val audioExtensions = setOf("mp3", "flac", "wav", "ogg", "opus", "m4a", "aac", "alac", "aiff", "aif", "wma", "ape", "dsf", "dff", "mka", "amr")
+
+suspend fun scanLibrary(context: Context, folders: Set<Uri>): List<Track> = withContext(Dispatchers.IO) {
+    val result = linkedMapOf<String, Track>()
+    val visited = hashSetOf<String>()
+    val resolver = context.contentResolver
+    val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
+    for (tree in folders.sortedBy { it.toString() }) {
+        val pending = ArrayDeque<Pair<String, String>>()
+        pending.add(DocumentsContract.getTreeDocumentId(tree) to folderLabel(tree))
+        while (pending.isNotEmpty()) {
+            ensureActive()
+            val (id, folder) = pending.removeFirst()
+            if (!visited.add(tree.authority + "|" + id)) continue
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+            val files = mutableListOf<Triple<String, String, String>>()
+            val cursor = resolver.query(children, columns, null, null, null)
+                ?: error("Папка недоступна")
+            cursor.use {
+                while (it.moveToNext()) {
+                    ensureActive()
+                    files.add(Triple(it.getString(0), it.getString(1) ?: "Без названия", it.getString(2) ?: ""))
+                }
+            }
+            for ((child, name, mime) in files) {
+                ensureActive()
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    pending.add(child to "$folder/$name")
+                } else if (mime.startsWith("audio/") || name.substringAfterLast('.', "").lowercase() in audioExtensions) {
+                    val key = tree.authority + "|" + child
+                    if (result.containsKey(key)) continue
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, child)
+                    result[key] = readTrack(context, uri, name, folder)
+                }
+            }
         }
     }
-    result
+    result.values.sortedBy { it.title.lowercase() }
+}
+
+private fun readTrack(context: Context, uri: Uri, name: String, folder: String): Track {
+    val retriever = MediaMetadataRetriever()
+    try {
+        retriever.setDataSource(context, uri)
+        fun tag(key: Int, fallback: String) = retriever.extractMetadata(key)
+            ?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: fallback
+        return Track(uri, tag(MediaMetadataRetriever.METADATA_KEY_TITLE, name.substringBeforeLast('.')),
+            tag(MediaMetadataRetriever.METADATA_KEY_ARTIST, "Неизвестный исполнитель"),
+            tag(MediaMetadataRetriever.METADATA_KEY_ALBUM, "Без альбома"),
+            tag(MediaMetadataRetriever.METADATA_KEY_DURATION, "0").toLongOrNull() ?: 0L,
+            folder, tag(MediaMetadataRetriever.METADATA_KEY_GENRE, "Без жанра"))
+    } catch (_: Exception) {
+        return Track(uri, name.substringBeforeLast('.'), "Неизвестный исполнитель", "Без альбома", 0, folder, "Без жанра")
+    } finally { runCatching { retriever.release() } }
 }
 
 fun timeLabel(ms: Long): String {
