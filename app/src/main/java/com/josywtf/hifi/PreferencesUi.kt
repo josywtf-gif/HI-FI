@@ -88,6 +88,12 @@ fun PreferencesPage(prefs: LibraryPreferences, store: PreferenceStore, onChange:
                     Text("Анимированный фон", Modifier.weight(1f))
                     Switch(checked = prefs.animated, colors = preferenceSwitchColors(), onCheckedChange = { onChange(prefs.copy(animated = it)) })
                 }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Матовое стекло", Modifier.weight(1f))
+                    Switch(checked = prefs.glass, colors = preferenceSwitchColors(), onCheckedChange = { onChange(prefs.copy(glass = it)) })
+                }
+                Text("Полупрозрачные поверхности и мягкие отражения.", color = HifiColors.Secondary,
+                    style = MaterialTheme.typography.bodySmall)
             }
         }
         item {

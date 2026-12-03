@@ -15,7 +15,8 @@ data class LibraryPreferences(
     val tabs: Set<MusicTab>,
     val folders: Set<Uri>,
     val theme: ThemeChoice,
-    val animated: Boolean
+    val animated: Boolean,
+    val glass: Boolean
 )
 
 class PreferenceStore(context: Context) {
@@ -25,13 +26,15 @@ class PreferenceStore(context: Context) {
         val enabled = MusicTab.entries.filter { it.name in tabs }.toSet().ifEmpty { setOf(MusicTab.TRACKS) }
         val theme = ThemeChoice.entries.firstOrNull { it.name == prefs.getString("theme", null) } ?: ThemeChoice.SAGE
         return LibraryPreferences(enabled, prefs.getStringSet("folders", emptySet()).orEmpty().map(Uri::parse).toSet(),
-            theme, prefs.getBoolean("animated_" + theme.name, theme == ThemeChoice.SAGE))
+            theme, prefs.getBoolean("animated_" + theme.name, theme == ThemeChoice.SAGE),
+            prefs.getBoolean("glass", true))
     }
     fun write(value: LibraryPreferences) {
         prefs.edit().putStringSet("tabs", value.tabs.map { it.name }.toSet())
             .putStringSet("folders", value.folders.map { it.toString() }.toSet())
             .putString("theme", value.theme.name)
-            .putBoolean("animated_" + value.theme.name, value.animated).apply()
+            .putBoolean("animated_" + value.theme.name, value.animated)
+            .putBoolean("glass", value.glass).apply()
     }
     fun animationFor(theme: ThemeChoice): Boolean = prefs.getBoolean("animated_" + theme.name, theme == ThemeChoice.SAGE)
 }

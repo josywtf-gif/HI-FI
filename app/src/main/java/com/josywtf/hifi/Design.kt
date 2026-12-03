@@ -2,7 +2,8 @@ package com.josywtf.hifi
 
 import androidx.compose.animation.core.*
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalDensity
@@ -13,6 +14,9 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +50,7 @@ fun paletteFor(theme: ThemeChoice): HifiPalette = when (theme) {
 }
 
 private val LocalPalette = staticCompositionLocalOf { paletteFor(ThemeChoice.SAGE) }
+private val LocalGlass = staticCompositionLocalOf { false }
 
 object HifiColors {
     val Base: Color @Composable get() = LocalPalette.current.base
@@ -63,8 +68,17 @@ val TileShape = RoundedCornerShape(18.dp)
 val PlayerShape = RoundedCornerShape(24.dp)
 
 @Composable
-fun HifiTheme(theme: ThemeChoice, content: @Composable () -> Unit) {
-    val p = remember(theme) { paletteFor(theme) }
+fun HifiTheme(theme: ThemeChoice, glass: Boolean, content: @Composable () -> Unit) {
+    val p = remember(theme, glass) {
+        val original = paletteFor(theme)
+        if (!glass) original else original.copy(
+            panel = original.panel.copy(alpha = if (original.light) .93f else .88f),
+            tile = original.tile.copy(alpha = if (original.light) .79f else .70f),
+            selected = original.selected.copy(alpha = .87f),
+            artwork = original.artwork.copy(alpha = .78f),
+            tabTrack = original.tabTrack.copy(alpha = .70f)
+        )
+    }
     val scheme = if (p.light) lightColorScheme(primary = p.accent, onPrimary = p.onAccent,
         primaryContainer = p.selected, onPrimaryContainer = p.text,
         background = p.base, onBackground = p.text, surface = p.panel, onSurface = p.text,
@@ -79,10 +93,22 @@ fun HifiTheme(theme: ThemeChoice, content: @Composable () -> Unit) {
         secondary = p.accent, onSecondary = p.onAccent, secondaryContainer = p.selected, onSecondaryContainer = p.text,
         surfaceContainer = p.panel, surfaceContainerHigh = p.panel, surfaceContainerHighest = p.artwork,
         surfaceContainerLow = p.tile, surfaceContainerLowest = p.base)
-    CompositionLocalProvider(LocalPalette provides p) {
+    CompositionLocalProvider(LocalPalette provides p, LocalGlass provides glass) {
         MaterialTheme(colorScheme = scheme) {
             CompositionLocalProvider(LocalContentColor provides p.text) { content() }
         }
+    }
+}
+
+/** Lightweight frosted finish shared by cards, tabs and player. */
+@Composable
+fun glassBorder(): BorderStroke? {
+    if (!LocalGlass.current) return null
+    val p = LocalPalette.current
+    val highlight = if (p.light) Color.White.copy(alpha = .95f) else Color.White.copy(alpha = .20f)
+    val shadow = if (p.light) p.accent.copy(alpha = .22f) else p.accent.copy(alpha = .10f)
+    return remember(highlight, shadow) {
+        BorderStroke(1.dp, Brush.linearGradient(listOf(highlight, shadow, shadow, highlight.copy(alpha = .10f))))
     }
 }
 
@@ -95,26 +121,38 @@ fun LivingBackground(modifier: Modifier = Modifier, animated: Boolean) {
     }
     val phase = rememberInfiniteTransition(label = "ambient").animateFloat(
         0f, (2 * Math.PI).toFloat(),
-        infiniteRepeatable(tween(42000, easing = LinearEasing)), label = "phase")
-    Canvas(modifier) {
-        drawRect(p.base)
-        val t = phase.value
-        val r = size.maxDimension
-        drawRect(Brush.radialGradient(listOf(p.glow1, Color.Transparent),
-            center = Offset(size.width * (.3f + .2f * sin(t)), size.height * (.25f + .12f * cos(t))),
-            radius = r * .78f))
-        drawRect(Brush.radialGradient(listOf(p.glow2, Color.Transparent),
-            center = Offset(size.width * (.75f + .15f * cos(t)), size.height * (.8f + .1f * sin(t))),
-            radius = r * .65f))
-    }
+        infiniteRepeatable(tween(16000, easing = LinearEasing)), label = "phase")
+    // Cache the gradient brushes; only their positions change in the draw phase.
+    Box(modifier.drawWithCache {
+        val radius = size.maxDimension * .68f
+        val glowA = lerp(p.glow1, p.accent, if (p.light) .15f else .25f)
+        val glowB = lerp(p.glow2, p.accent, if (p.light) .08f else .16f)
+        val a = Brush.radialGradient(listOf(glowA, glowA.copy(alpha = .52f), glowA.copy(alpha = 0f)),
+            center = Offset.Zero, radius = radius)
+        val b = Brush.radialGradient(listOf(glowB, glowB.copy(alpha = .46f), glowB.copy(alpha = 0f)),
+            center = Offset.Zero, radius = radius * .85f)
+        onDrawBehind {
+            drawRect(p.base)
+            val t = phase.value
+            translate(size.width * (.5f + .43f * sin(t)), size.height * (.36f + .29f * cos(t))) {
+                drawCircle(a, radius = radius, center = Offset.Zero)
+            }
+            translate(size.width * (.5f - .42f * sin(t)), size.height * (.65f - .28f * cos(t))) {
+                drawCircle(b, radius = radius * .85f, center = Offset.Zero)
+            }
+        }
+    })
 }
 
 /** A single indicator follows the pager's actual scroll position, including finger drags. */
 @Composable
 fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
+    if (tabs.size <= 1) return
+    val border = glassBorder()
     BoxWithConstraints(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(CircleShape).background(HifiColors.TabTrack.copy(alpha = .48f)).padding(4.dp)
+            .clip(CircleShape).background(HifiColors.TabTrack.copy(alpha = if (LocalGlass.current) .40f else .48f))
+            .then(if (border != null) Modifier.border(border, CircleShape) else Modifier).padding(4.dp)
             .selectableGroup()
     ) {
         val tabWidth = maxOf(maxWidth / tabs.size, 88.dp)
@@ -136,6 +174,7 @@ fun BubbleTabs(tabs: List<String>, pager: PagerState, onSelect: (Int) -> Unit) {
                 }
                 .width(tabWidth).height(42.dp)
                 .clip(CircleShape).background(HifiColors.Selected)
+                .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
         )
         Row(Modifier.fillMaxWidth()) {
             tabs.forEachIndexed { index, name ->

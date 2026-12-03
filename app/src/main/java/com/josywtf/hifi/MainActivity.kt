@@ -13,7 +13,11 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -57,7 +61,7 @@ class MainActivity : ComponentActivity() {
                 bars.isAppearanceLightStatusBars = light
                 bars.isAppearanceLightNavigationBars = light
             }
-            HifiTheme(preferences.theme) {
+            HifiTheme(preferences.theme, preferences.glass) {
                 HifiApp(preferences, store) { updated ->
                     store.write(updated)
                     preferences = updated
@@ -206,7 +210,7 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                         Icon(Icons.Default.Settings, contentDescription = "Настройки", tint = HifiColors.Accent)
                     }
                 }
-                if (!settings) BubbleTabs(tabs.map { it.label }, pager) { index -> scope.launch { pager.animateScrollToPage(index) } }
+                if (!settings && tabs.size > 1) BubbleTabs(tabs.map { it.label }, pager) { index -> scope.launch { pager.animateScrollToPage(index) } }
                 Spacer(Modifier.height(18.dp))
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -215,7 +219,7 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
                 UpdateControl(visible = settings)
                 Surface(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth(),
                         color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, tonalElevation = 0.dp,
-                        border = BorderStroke(1.dp, HifiColors.Muted.copy(alpha = .22f)), shadowElevation = 6.dp) {
+                        border = glassBorder() ?: BorderStroke(1.dp, HifiColors.Muted.copy(alpha = .22f)), shadowElevation = 6.dp) {
                         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Surface(onClick = { fullPlayer = true }, enabled = current != null, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape,
                                 modifier = Modifier.weight(1f)) {
@@ -233,7 +237,7 @@ private fun HifiApp(preferences: LibraryPreferences, store: PreferenceStore, onP
         }
     }
     if (fullPlayer && current != null) Dialog(onDismissRequest = { fullPlayer = false }) {
-        Surface(color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape) {
+        Surface(color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, border = glassBorder()) {
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.displayLarge)
                 Spacer(Modifier.height(20.dp))
@@ -264,7 +268,7 @@ private fun LibraryTile(title: String, subtitle: String, trailing: String?, enab
     val tileColor by animateColorAsState(if (selected) HifiColors.Selected else HifiColors.Tile,
         animationSpec = tween(180), label = "track selection")
     Surface(onClick = onClick, enabled = enabled, shape = TileShape,
-        color = tileColor, contentColor = HifiColors.Text, modifier = Modifier.fillMaxWidth()) {
+        color = tileColor, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(42.dp).background(HifiColors.Artwork, TileShape),
                 contentAlignment = Alignment.Center) {
@@ -292,17 +296,26 @@ private fun MessagePage(title: String, description: String, action: String, modi
 
 @Composable
 fun SettingsTile(title: String, expanded: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = TileShape, color = HifiColors.Tile, contentColor = HifiColors.Text, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.animateContentSize()) {
+    Surface(shape = TileShape, color = HifiColors.Tile, contentColor = HifiColors.Text, border = glassBorder(), modifier = Modifier.fillMaxWidth()) {
+        Column {
             Surface(onClick = onClick, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, label = "arrow")
+                    val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, animationSpec = tween(160, easing = FastOutSlowInEasing), label = "arrow")
                     Icon(Icons.Default.KeyboardArrowDown, contentDescription = if (expanded) "Свернуть" else "Раскрыть",
                         modifier = Modifier.rotate(rotation))
                 }
             }
-            AnimatedVisibility(expanded) { Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content) }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = tween(190, easing = FastOutSlowInEasing)) +
+                    fadeIn(animationSpec = tween(130)),
+                exit = shrinkVertically(animationSpec = tween(170, easing = FastOutSlowInEasing)) +
+                    fadeOut(animationSpec = tween(100))
+            ) {
+                Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+            }
         }
     }
 }
