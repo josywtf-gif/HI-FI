@@ -14,6 +14,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -132,25 +136,21 @@ private fun HifiApp() {
     Box(Modifier.fillMaxSize().background(HifiColors.Base)) {
         LivingBackground(Modifier.matchParentSize())
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(HifiColors.Panel, HifiColors.Base.copy(alpha = .65f)))).statusBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("HI-FI", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(HifiColors.Base, HifiColors.Base.copy(alpha = .35f), Color.Transparent))).statusBarsPadding()) {
+                Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 16.dp, top = 6.dp, bottom = 2.dp)
+                    .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("HI-FI", color = HifiColors.Text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.weight(1f))
-                    if (pager.currentPage != 3) IconButton(onClick = { refresh++ }, enabled = granted) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Обновить медиатеку")
+                    if (pager.currentPage != 3) IconButton(onClick = { refresh++ }, enabled = granted,
+                        modifier = Modifier.background(HifiColors.TabTrack, CircleShape)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Обновить медиатеку",
+                            tint = if (granted) HifiColors.Accent else HifiColors.Muted)
                     }
                 }
-                TabRow(selectedTabIndex = pager.currentPage, containerColor = Color.Transparent, divider = {}) {
-                    tabs.forEachIndexed { index, name ->
-                        Tab(selected = pager.currentPage == index,
-                            onClick = { scope.launch { pager.animateScrollToPage(index) } },
-                            text = { Text(name, maxLines = 1, style = MaterialTheme.typography.labelMedium) },
-                            selectedContentColor = HifiColors.Accent, unselectedContentColor = HifiColors.Secondary)
-                    }
-                }
+                BubbleTabs(tabs, pager) { index -> scope.launch { pager.animateScrollToPage(index) } }
+                Spacer(Modifier.height(6.dp))
             }
-            HorizontalPager(state = pager, modifier = Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f).navigationBarsPadding(), verticalAlignment = Alignment.Top) { page ->
                 if (page == 3) SettingsPage(bottomSpace)
                 else if (!granted) MessagePage("Медиатека", "Разрешите доступ к аудиофайлам на устройстве.", "Разрешить") { launcher.launch(permission) }
                 else if (loading) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -162,8 +162,8 @@ private fun HifiApp() {
                     }
                     val selected = group?.takeIf { it.first == page }?.second
                     val visible = if (page == 0) tracks else groups[selected].orEmpty()
-                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, bottomSpace),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 6.dp, 16.dp, bottomSpace),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         if (controllerFailed) item { Text("Не удалось подключиться к аудиодвижку", color = HifiColors.Secondary) }
                         if (page != 0 && selected == null) {
                             items(groups.keys.sorted(), key = { it }) { name ->
@@ -182,9 +182,10 @@ private fun HifiApp() {
         }
         if (current != null) {
             Surface(modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).fillMaxWidth(),
-                color = HifiColors.Panel, shape = PlayerShape, tonalElevation = 0.dp) {
+                color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape, tonalElevation = 0.dp,
+                border = BorderStroke(1.dp, HifiColors.Muted.copy(alpha = .22f)), shadowElevation = 6.dp) {
                 Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Surface(onClick = { fullPlayer = true }, color = Color.Transparent, shape = TileShape,
+                    Surface(onClick = { fullPlayer = true }, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape,
                         modifier = Modifier.weight(1f)) {
                         Column(Modifier.padding(10.dp)) {
                             Text(current.mediaMetadata.title?.toString() ?: "Трек", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
@@ -199,7 +200,7 @@ private fun HifiApp() {
         }
     }
     if (fullPlayer && current != null) Dialog(onDismissRequest = { fullPlayer = false }) {
-        Surface(color = HifiColors.Panel, shape = PlayerShape) {
+        Surface(color = HifiColors.Panel, contentColor = HifiColors.Text, shape = PlayerShape) {
             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.displayLarge)
                 Spacer(Modifier.height(20.dp))
@@ -227,15 +228,22 @@ private fun HifiApp() {
 
 @Composable
 private fun LibraryTile(title: String, subtitle: String, trailing: String?, enabled: Boolean, selected: Boolean = false, onClick: () -> Unit) {
+    val tileColor by animateColorAsState(if (selected) HifiColors.Selected else HifiColors.Tile,
+        animationSpec = tween(180), label = "track selection")
     Surface(onClick = onClick, enabled = enabled, shape = TileShape,
-        color = if (selected) HifiColors.Selected else HifiColors.Tile, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.titleLarge)
-            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = HifiColors.Secondary, style = MaterialTheme.typography.bodySmall)
+        color = tileColor, contentColor = HifiColors.Text, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).background(HifiColors.Artwork, TileShape),
+                contentAlignment = Alignment.Center) {
+                Text("♫", color = HifiColors.Accent, style = MaterialTheme.typography.titleLarge)
             }
-            trailing?.let { Text(it, color = HifiColors.Secondary, style = MaterialTheme.typography.bodySmall) }
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = HifiColors.Secondary,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            trailing?.let { Text(it, color = HifiColors.Muted, style = MaterialTheme.typography.labelMedium) }
         }
     }
 }
@@ -294,9 +302,9 @@ private fun SettingsPage(bottomSpace: androidx.compose.ui.unit.Dp) {
 
 @Composable
 private fun SettingsTile(title: String, expanded: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Surface(shape = TileShape, color = HifiColors.Tile, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = TileShape, color = HifiColors.Tile, contentColor = HifiColors.Text, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.animateContentSize()) {
-            Surface(onClick = onClick, color = Color.Transparent, shape = TileShape) {
+            Surface(onClick = onClick, color = Color.Transparent, contentColor = HifiColors.Text, shape = TileShape) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     val rotation by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, label = "arrow")

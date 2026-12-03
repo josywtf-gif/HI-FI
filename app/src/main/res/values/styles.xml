@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.Hifi" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#111214</item>
+        <item name="android:windowBackground">#101416</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:colorAccent">#B58B90</item>
+        <item name="android:colorAccent">#A8BDB1</item>
     </style>
 </resources>
